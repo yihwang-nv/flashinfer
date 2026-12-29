@@ -93,6 +93,11 @@ For grouped MXFP4, `fine` specializes the module for the requested
 can load eight modules. Each retains all supported input and output types,
 MMA schedules and swap options.
 
+For dense FP8, `fine` compiles the small-batch kernel in a separate
+source for each dtype and scale layout. The small-batch kernel always
+uses the 1-SM schedule. Both modes share it across the two regular MMA
+choices.
+
 Fine granularity is useful when a process uses only a subset of operations.
 Using all of them can cost extra links, disk space and loaded modules.
 Measure each mode in a separate process with a fresh workspace and the same
