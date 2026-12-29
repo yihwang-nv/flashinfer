@@ -22,8 +22,8 @@ namespace flashinfer {
 namespace group_gemm {
 
 {% for tile_m in [128] %}
-{% for tile_n in [64, 128, 192, 256] %}
-{% for tile_k in [128, 256] %}
+{% for tile_n in tile_n_list %}
+{% for tile_k in tile_k_list %}
 {% for dtype_sfa in ["cutlass::float_ue8m0_t"] %}
 {% for dtype_sfb in ["cutlass::float_ue8m0_t"] %}
 template cudaError_t CutlassMXFP4GroupwiseScaledGroupGEMMSM100<

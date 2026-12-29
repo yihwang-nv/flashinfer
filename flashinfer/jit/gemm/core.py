@@ -555,7 +555,9 @@ def gen_gemm_sm120_module_cutlass_mxfp8() -> JitSpec:
     )
 
 
-def gen_gemm_sm100_module(op: str | None = None) -> JitSpec:
+def gen_gemm_sm100_module(
+    op: str | None = None, *, tile_n: int | None = None, tile_k: int | None = None
+) -> JitSpec:
     fp8_ops = {
         "gemm_fp8_nt_groupwise": "gemm_groupwise",
         "group_gemm_fp8_nt_groupwise": "group_gemm_fp8_groupwise",
@@ -563,9 +565,24 @@ def gen_gemm_sm100_module(op: str | None = None) -> JitSpec:
     mxfp4_op = "group_gemm_mxfp4_nt_groupwise"
     if op is not None and op not in fp8_ops and op != mxfp4_op:
         raise ValueError(f"Unknown SM100 groupwise GEMM operation: {op}")
+    tile_n_list = [64, 128, 192, 256]
+    tile_k_list = [128, 256]
+    if tile_n is not None or tile_k is not None:
+        if op != mxfp4_op or tile_n not in tile_n_list or tile_k not in tile_k_list:
+            raise ValueError(f"Invalid SM100 MXFP4 tile for {op}: ({tile_n}, {tile_k})")
     if op is not None and not _use_fine_grained_jit("gemm_sm100"):
         op = None
     name = "gemm_sm100" if op is None else f"gemm_sm100_{op}"
+    tile_flags = []
+    if op == mxfp4_op and tile_n is not None and tile_k is not None:
+        tile_n, tile_k = int(tile_n), int(tile_k)
+        name += f"_n{tile_n}_k{tile_k}"
+        tile_n_list, tile_k_list = [tile_n], [tile_k]
+        # The dispatch code must reference exactly the instantiated tiles.
+        tile_flags = [
+            f"-DFLASHINFER_SM100_MXFP4_TILE_N={tile_n}",
+            f"-DFLASHINFER_SM100_MXFP4_TILE_K={tile_k}",
+        ]
     gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / f"gen_{name}"
     os.makedirs(gen_directory, exist_ok=True)
     source_paths = []
@@ -626,6 +643,8 @@ def gen_gemm_sm100_module(op: str | None = None) -> JitSpec:
                 dtype_d=dtype_cutlass_map[dtype_d],
                 mma_sm=mma_sm,
                 swap_ab=swap_ab,
+                tile_n_list=tile_n_list,
+                tile_k_list=tile_k_list,
             )
             write_if_different(dest_path, source)
     if op is None or op == "gemm_fp8_nt_groupwise":
@@ -649,6 +668,7 @@ def gen_gemm_sm100_module(op: str | None = None) -> JitSpec:
         nvcc_flags.append("-DFLASHINFER_SM100_GROUP_GEMM_FP8_ONLY")
     elif op == mxfp4_op:
         nvcc_flags.append("-DFLASHINFER_SM100_GROUP_GEMM_MXFP4_ONLY")
+        nvcc_flags.extend(tile_flags)
     return gen_jit_spec(name, source_paths, extra_cuda_cflags=nvcc_flags)
 
 

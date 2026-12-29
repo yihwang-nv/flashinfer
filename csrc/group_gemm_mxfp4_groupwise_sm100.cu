@@ -42,6 +42,18 @@ using namespace flashinfer;
     return false;                                  \
   }()
 
+#ifdef FLASHINFER_SM100_MXFP4_TILE_N
+#define DISPATCH_FIXED_TILE(tile, TILE, value, ...) \
+  [&]() -> bool {                                   \
+    constexpr int TILE = value;                     \
+    TVM_FFI_ICHECK_EQ(tile, TILE);                  \
+    return __VA_ARGS__();                           \
+  }()
+#define DISPATCH_TILE_N(tile_n, TILE_N, ...) \
+  DISPATCH_FIXED_TILE(tile_n, TILE_N, FLASHINFER_SM100_MXFP4_TILE_N, __VA_ARGS__)
+#define DISPATCH_TILE_K(tile_k, TILE_K, ...) \
+  DISPATCH_FIXED_TILE(tile_k, TILE_K, FLASHINFER_SM100_MXFP4_TILE_K, __VA_ARGS__)
+#else
 #define DISPATCH_TILE_N(tile_n, TILE_N, ...)       \
   [&]() -> bool {                                  \
     if (tile_n == 64) {                            \
@@ -73,6 +85,7 @@ using namespace flashinfer;
     TVM_FFI_ICHECK(false) << "Unsupported TILE K"; \
     return false;                                  \
   }()
+#endif
 
 #define DISPATCH_SWAP_AB(swap_ab, SWAP_AB, ...)     \
   [&]() -> bool {                                   \
