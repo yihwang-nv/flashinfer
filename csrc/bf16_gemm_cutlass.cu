@@ -37,9 +37,13 @@ using flashinfer::gemm::MainloopScheduleType;
 
 namespace flashinfer {
 namespace gemm {
+#ifdef FLASHINFER_BF16_GEMM_OUT_TYPE
+template class CutlassBf16GemmRunner<FLASHINFER_BF16_GEMM_OUT_TYPE>;
+#else
 template class CutlassBf16GemmRunner<__nv_bfloat16>;
 template class CutlassBf16GemmRunner<half>;
 template class CutlassBf16GemmRunner<float>;
+#endif
 }  // namespace gemm
 }  // namespace flashinfer
 
@@ -47,9 +51,16 @@ namespace torch_ext {
 
 namespace {
 
+// The tactic list is shared by all output types. Query a runner linked into this module.
+#ifdef FLASHINFER_BF16_GEMM_OUT_TYPE
+using ConfigOutput = FLASHINFER_BF16_GEMM_OUT_TYPE;
+#else
+using ConfigOutput = __nv_bfloat16;
+#endif
+
 CutlassGemmConfig getBf16GemmConfig(int64_t m, int64_t n, int64_t k, int64_t tactic) {
   auto getCutlassBf16GemmConfigs = []() {
-    CutlassBf16GemmRunner<__nv_bfloat16> gemmRunner;
+    CutlassBf16GemmRunner<ConfigOutput> gemmRunner;
     return gemmRunner.getConfigs();
   };
   static std::vector<CutlassGemmConfig> globalConfigs = getCutlassBf16GemmConfigs();
@@ -128,6 +139,13 @@ void bf16_bmm_impl(TensorView mat1, TensorView mat2, TensorView out, TensorView 
         << out.size(i);
   }
 
+#ifdef FLASHINFER_BF16_GEMM_OUT_TYPE
+  constexpr auto dtype = std::is_same_v<ConfigOutput, half>    ? dl_float16
+                         : std::is_same_v<ConfigOutput, float> ? dl_float32
+                                                               : dl_bfloat16;
+  check_dtype(out, dtype, "out");
+  runGemm<ConfigOutput>(out, mat1, mat2, m, n, k, b, config, workspace_buffer);
+#else
   switch (encode_dlpack_dtype(out.dtype())) {
     case float16_code:
       runGemm<half>(out, mat1, mat2, m, n, k, b, config, workspace_buffer);
@@ -141,6 +159,7 @@ void bf16_bmm_impl(TensorView mat1, TensorView mat2, TensorView out, TensorView 
     default:
       TVM_FFI_LOG_AND_THROW(NotImplementedError) << "out_dtype must be one of fp16/bf16/fp32.";
   }
+#endif
 }
 
 }  // namespace
@@ -152,7 +171,7 @@ void bf16_gemm(TensorView mat1, TensorView mat2, TensorView out, TensorView work
 
 int64_t bf16_gemm_tactic_num() {
   auto getCutlassConfigs = []() {
-    CutlassBf16GemmRunner<__nv_bfloat16> gemmRunner;
+    CutlassBf16GemmRunner<ConfigOutput> gemmRunner;
     return gemmRunner.getConfigs();
   };
   static int64_t totalTactics = getCutlassConfigs().size();
