@@ -74,6 +74,21 @@ them. An untuned auto dispatch can skip unused candidates. Autotuning can
 still build every backend it profiles. Warm up the desired backend before
 capturing a CUDA graph.
 
+### SM100 CUTLASS JIT granularity
+
+Set `FLASHINFER_GEMM_JIT_GRANULARITY=fine` before importing FlashInfer to
+compile only the requested groupwise operation. Dense FP8, grouped FP8 and
+grouped MXFP4 then have separate module names, generated sources and locks.
+The default `module` builds them together. Both modes use an installed full
+AOT module when available. Calling the generator without a specialization
+still produces the full module for prebuilding.
+
+Fine granularity is useful when a process uses only a subset of operations.
+Using all of them can cost extra links, disk space and loaded modules.
+Measure each mode in a separate process with a fresh workspace and the same
+`MAX_JOBS`. Use `FLASHINFER_JIT_BUILD_LOG` to distinguish compilation from
+the rest of the first call.
+
 ### CuTe-DSL artifacts and invalidation
 
 With caching enabled and hashable sources, `build_and_load_cute_dsl_kernel()`

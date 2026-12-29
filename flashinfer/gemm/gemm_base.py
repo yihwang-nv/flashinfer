@@ -3084,9 +3084,13 @@ def _cake_bf16_bmm_runner():
 
 
 @functools.cache
-def get_gemm_sm100_module():
-    module = gen_gemm_sm100_module().build_and_load()
-    return module
+def get_gemm_sm100_module(op: Optional[str] = None):
+    from ..jit.gemm.core import _use_fine_grained_jit
+
+    # Share a single cached module across operations in full and AOT builds.
+    if op is not None and not _use_fine_grained_jit("gemm_sm100"):
+        return get_gemm_sm100_module()
+    return gen_gemm_sm100_module(op).build_and_load()
 
 
 @functools.cache
@@ -13854,7 +13858,8 @@ def gemm_fp8_nt_groupwise(
                 scale_major_mode,
             )
         elif is_sm100a_supported(a.device):
-            get_gemm_sm100_module().gemm_fp8_nt_groupwise(
+            module = get_gemm_sm100_module("gemm_fp8_nt_groupwise")
+            module.gemm_fp8_nt_groupwise(
                 workspace_buffer,
                 a,
                 b,
@@ -14449,7 +14454,8 @@ def group_gemm_fp8_nt_groupwise(
             scale_major_mode,
         )
     elif is_sm100a_supported(a.device):
-        get_gemm_sm100_module().group_gemm_fp8_nt_groupwise(
+        module = get_gemm_sm100_module("group_gemm_fp8_nt_groupwise")
+        module.group_gemm_fp8_nt_groupwise(
             int_workspace_buffer,
             float_workspace_buffer,
             a,
@@ -14686,7 +14692,8 @@ def group_gemm_mxfp8_mxfp4_nt_groupwise(
             swap_ab,
         )
     elif is_sm100a_supported(a.device):
-        get_gemm_sm100_module().group_gemm_mxfp4_nt_groupwise(
+        module = get_gemm_sm100_module("group_gemm_mxfp4_nt_groupwise")
+        module.group_gemm_mxfp4_nt_groupwise(
             int_workspace_buffer,
             float_workspace_buffer,
             a,

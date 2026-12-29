@@ -375,6 +375,14 @@ def gen_gemm_sm100_module_cutlass_fp8() -> JitSpec:
     )
 
 
+def _use_fine_grained_jit(name: str) -> bool:
+    granularity = os.environ.get("FLASHINFER_GEMM_JIT_GRANULARITY", "module")
+    if granularity not in ("module", "fine"):
+        raise ValueError("FLASHINFER_GEMM_JIT_GRANULARITY must be 'module' or 'fine'")
+    # Existing AOT packages contain all variants under the original module name.
+    return granularity == "fine" and not jit_env.get_aot_artifacts(name)
+
+
 def gen_gemm_sm100_module_cutlass_bf16() -> JitSpec:
     gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / "gen_gemm_sm100_cutlass_bf16"
     os.makedirs(gen_directory, exist_ok=True)
@@ -525,11 +533,25 @@ def gen_gemm_sm120_module_cutlass_mxfp8() -> JitSpec:
     )
 
 
-def gen_gemm_sm100_module() -> JitSpec:
-    gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / "gen_gemm_sm100"
+def gen_gemm_sm100_module(op: str | None = None) -> JitSpec:
+    fp8_ops = {
+        "gemm_fp8_nt_groupwise": "gemm_groupwise",
+        "group_gemm_fp8_nt_groupwise": "group_gemm_fp8_groupwise",
+    }
+    mxfp4_op = "group_gemm_mxfp4_nt_groupwise"
+    if op is not None and op not in fp8_ops and op != mxfp4_op:
+        raise ValueError(f"Unknown SM100 groupwise GEMM operation: {op}")
+    if op is not None and not _use_fine_grained_jit("gemm_sm100"):
+        op = None
+    name = "gemm_sm100" if op is None else f"gemm_sm100_{op}"
+    gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / f"gen_{name}"
     os.makedirs(gen_directory, exist_ok=True)
     source_paths = []
-    for prefix in ["gemm_groupwise", "group_gemm_fp8_groupwise"]:
+    filenames = []
+    for fp8_op, prefix in fp8_ops.items():
+        if op is not None and op != fp8_op:
+            continue
+        filenames.append(f"{prefix}_sm100.cu")
         with open(
             jit_env.FLASHINFER_CSRC_DIR / f"{prefix}_sm100_kernel_inst.jinja"
         ) as f:
@@ -555,38 +577,40 @@ def gen_gemm_sm100_module() -> JitSpec:
                 mma_sm=mma_sm,
             )
             write_if_different(dest_path, source)
-    prefix = "group_gemm_mxfp4_groupwise"
-    with open(jit_env.FLASHINFER_CSRC_DIR / f"{prefix}_sm100_kernel_inst.jinja") as f:
-        kernel_inst_templ = jinja2.Template(f.read())
-    dtype_a_list = [torch.float8_e4m3fn, torch.float8_e5m2]
-    dtype_d_list = [torch.float16, torch.bfloat16]
-    mma_sm_list = [1, 2]
-    swap_ab_list = ["true", "false"]
-    for dtype_a, dtype_d, mma_sm, swap_ab in product(
-        dtype_a_list, dtype_d_list, mma_sm_list, swap_ab_list
-    ):
-        name_dtype_a = filename_safe_dtype_map[dtype_a]
-        name_dtype_d = filename_safe_dtype_map[dtype_d]
-        dest_path = (
-            gen_directory
-            / f"{prefix}_{name_dtype_a}_{name_dtype_d}_mma{mma_sm}_swap{swap_ab}_sm100.cu"
-        )
-        source_paths.append(dest_path)
-        source = kernel_inst_templ.render(
-            dtype_a=dtype_cutlass_map[dtype_a],
-            dtype_b="cutlass::float_e2m1_t",
-            dtype_d=dtype_cutlass_map[dtype_d],
-            mma_sm=mma_sm,
-            swap_ab=swap_ab,
-        )
-        write_if_different(dest_path, source)
-    for filename in [
-        "gemm_groupwise_sm100.cu",
-        "group_gemm_fp8_groupwise_sm100.cu",
-        "group_gemm_mxfp4_groupwise_sm100.cu",
-        "gemm_sm100_binding.cu",
-        "group_gemm_sm100_binding.cu",
-    ]:
+    if op is None or op == mxfp4_op:
+        prefix = "group_gemm_mxfp4_groupwise"
+        filenames.append(f"{prefix}_sm100.cu")
+        with open(
+            jit_env.FLASHINFER_CSRC_DIR / f"{prefix}_sm100_kernel_inst.jinja"
+        ) as f:
+            kernel_inst_templ = jinja2.Template(f.read())
+        dtype_a_list = [torch.float8_e4m3fn, torch.float8_e5m2]
+        dtype_d_list = [torch.float16, torch.bfloat16]
+        mma_sm_list = [1, 2]
+        swap_ab_list = ["true", "false"]
+        for dtype_a, dtype_d, mma_sm, swap_ab in product(
+            dtype_a_list, dtype_d_list, mma_sm_list, swap_ab_list
+        ):
+            name_dtype_a = filename_safe_dtype_map[dtype_a]
+            name_dtype_d = filename_safe_dtype_map[dtype_d]
+            dest_path = (
+                gen_directory
+                / f"{prefix}_{name_dtype_a}_{name_dtype_d}_mma{mma_sm}_swap{swap_ab}_sm100.cu"
+            )
+            source_paths.append(dest_path)
+            source = kernel_inst_templ.render(
+                dtype_a=dtype_cutlass_map[dtype_a],
+                dtype_b="cutlass::float_e2m1_t",
+                dtype_d=dtype_cutlass_map[dtype_d],
+                mma_sm=mma_sm,
+                swap_ab=swap_ab,
+            )
+            write_if_different(dest_path, source)
+    if op is None or op == "gemm_fp8_nt_groupwise":
+        filenames.append("gemm_sm100_binding.cu")
+    if op != "gemm_fp8_nt_groupwise":
+        filenames.append("group_gemm_sm100_binding.cu")
+    for filename in filenames:
         src_path = jit_env.FLASHINFER_CSRC_DIR / filename
         dest_path = gen_directory / filename
         source_paths.append(dest_path)
@@ -597,14 +621,13 @@ def gen_gemm_sm100_module() -> JitSpec:
     nvcc_flags = current_compilation_context.get_nvcc_flags_list(
         supported_major_versions=[10], map_sm107_to_100f=True
     )
-    return gen_jit_spec(
-        "gemm_sm100",
-        source_paths,
-        extra_cuda_cflags=nvcc_flags
-        + [
-            "-DCUTLASS_ENABLE_GDC_FOR_SM100=1",
-        ],
-    )
+    # The two grouped operations share a binding file. Only export linked launchers.
+    nvcc_flags = nvcc_flags + ["-DCUTLASS_ENABLE_GDC_FOR_SM100=1"]
+    if op == "group_gemm_fp8_nt_groupwise":
+        nvcc_flags.append("-DFLASHINFER_SM100_GROUP_GEMM_FP8_ONLY")
+    elif op == mxfp4_op:
+        nvcc_flags.append("-DFLASHINFER_SM100_GROUP_GEMM_MXFP4_ONLY")
+    return gen_jit_spec(name, source_paths, extra_cuda_cflags=nvcc_flags)
 
 
 def gen_gemm_sm120_module() -> JitSpec:
