@@ -30,6 +30,10 @@ void CutlassGroupGemmMXFP4GroupwiseScaledSM100(TensorView int_workspace_buffer,
                                                int64_t k, int64_t mma_sm, int64_t tile_m,
                                                int64_t tile_n, int64_t tile_k, bool swap_ab);
 
+#ifndef FLASHINFER_SM100_GROUP_GEMM_MXFP4_ONLY
 TVM_FFI_DLL_EXPORT_TYPED_FUNC(group_gemm_fp8_nt_groupwise, CutlassGroupGemmFP8GroupwiseScaledSM100);
+#endif
+#ifndef FLASHINFER_SM100_GROUP_GEMM_FP8_ONLY
 TVM_FFI_DLL_EXPORT_TYPED_FUNC(group_gemm_mxfp4_nt_groupwise,
                               CutlassGroupGemmMXFP4GroupwiseScaledSM100);
+#endif
