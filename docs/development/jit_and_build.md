@@ -88,6 +88,11 @@ output dtype (BF16, FP16 or FP32). Each CTA tile uses separate 1-SM and 2-SM
 sources so Ninja can compile them in parallel. All 25 tactics and their order
 are preserved. This increases work per dtype at low parallelism.
 
+For grouped MXFP4, `fine` specializes the module for the requested
+`(tile_n, tile_k)` pair. A process that cycles through all supported pairs
+can load eight modules. Each retains all supported input and output types,
+MMA schedules and swap options.
+
 Fine granularity is useful when a process uses only a subset of operations.
 Using all of them can cost extra links, disk space and loaded modules.
 Measure each mode in a separate process with a fresh workspace and the same

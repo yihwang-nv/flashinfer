@@ -3084,13 +3084,18 @@ def _cake_bf16_bmm_runner():
 
 
 @functools.cache
-def get_gemm_sm100_module(op: Optional[str] = None):
+def get_gemm_sm100_module(
+    op: Optional[str] = None,
+    *,
+    tile_n: Optional[int] = None,
+    tile_k: Optional[int] = None,
+):
     from ..jit.gemm.core import _use_fine_grained_jit
 
     # Share a single cached module across operations in full and AOT builds.
     if op is not None and not _use_fine_grained_jit("gemm_sm100"):
         return get_gemm_sm100_module()
-    return gen_gemm_sm100_module(op).build_and_load()
+    return gen_gemm_sm100_module(op, tile_n=tile_n, tile_k=tile_k).build_and_load()
 
 
 @functools.cache
@@ -14697,7 +14702,9 @@ def group_gemm_mxfp8_mxfp4_nt_groupwise(
             swap_ab,
         )
     elif is_sm100a_supported(a.device):
-        module = get_gemm_sm100_module("group_gemm_mxfp4_nt_groupwise")
+        module = get_gemm_sm100_module(
+            "group_gemm_mxfp4_nt_groupwise", tile_n=tile_n, tile_k=tile_k
+        )
         module.group_gemm_mxfp4_nt_groupwise(
             int_workspace_buffer,
             float_workspace_buffer,
