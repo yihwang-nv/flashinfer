@@ -3344,9 +3344,14 @@ _FP8_GEMM_SM100_TUNING_CONFIG = TuningConfig(
 
 @functools.cache
 def get_gemm_sm100_module_cutlass_bf16():
+    from ..jit.gemm.core import _use_fine_grained_jit
+
+    fine_grained = _use_fine_grained_jit("bf16_gemm_cutlass")
+
+    # Only build for output dtypes that CUTLASS actually profiles or runs.
     @functools.cache
-    def _get_module():
-        return gen_gemm_sm100_module_cutlass_bf16().build_and_load()
+    def _get_module(out_dtype: Optional[torch.dtype]):
+        return gen_gemm_sm100_module_cutlass_bf16(out_dtype=out_dtype).build_and_load()
 
     def cutlass_bf16_gemm_runner():
         class CutlassBf16GemmRunner(TunableRunner):
@@ -3358,7 +3363,7 @@ def get_gemm_sm100_module_cutlass_bf16():
                 a, b, _, _, out, _ = inputs
                 if not _cutlass_bf16_is_aligned(a.shape[-1], b.shape[-1], out.dtype):
                     return []
-                module = _get_module()
+                module = _get_module(out.dtype if fine_grained else None)
                 return list(range(module.bf16_gemm_tactic_num()))
 
             def forward(
@@ -3369,7 +3374,7 @@ def get_gemm_sm100_module_cutlass_bf16():
                 **kwargs,
             ) -> torch.Tensor:
                 a, b, _, _, out, workspace_buffer = inputs
-                module = _get_module()
+                module = _get_module(out.dtype if fine_grained else None)
                 module.bf16_gemm(
                     a,
                     b.transpose(-2, -1),

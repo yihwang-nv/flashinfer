@@ -83,6 +83,11 @@ The default `module` builds them together. Both modes use an installed full
 AOT module when available. Calling the generator without a specialization
 still produces the full module for prebuilding.
 
+For the SM100 CUTLASS BF16 backend, `fine` also builds just the requested
+output dtype (BF16, FP16 or FP32). Each CTA tile uses separate 1-SM and 2-SM
+sources so Ninja can compile them in parallel. All 25 tactics and their order
+are preserved. This increases work per dtype at low parallelism.
+
 Fine granularity is useful when a process uses only a subset of operations.
 Using all of them can cost extra links, disk space and loaded modules.
 Measure each mode in a separate process with a fresh workspace and the same

@@ -1,13 +1,14 @@
 """SM100 CUTLASS candidates should build only when profiled or selected."""
 
 import functools
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 import torch
 
 from flashinfer.autotuner import AutoTuner, TunableRunner, TuningConfig, autotune
 from flashinfer.gemm import gemm_base
+from flashinfer.jit import env as jit_env
 
 pytestmark = pytest.mark.cpu_only
 
@@ -68,7 +69,10 @@ def test_bf16_auto_builds_only_when_tuning_cutlass(monkeypatch):
     generate.return_value.build_and_load.assert_called_once()
 
 
-def test_bf16_cutlass_reuses_builds_across_calls(monkeypatch):
+@pytest.mark.parametrize("granularity", ["module", "fine"])
+def test_bf16_cutlass_reuses_builds_across_calls(monkeypatch, granularity):
+    monkeypatch.setenv("FLASHINFER_GEMM_JIT_GRANULARITY", granularity)
+    monkeypatch.setattr(jit_env, "get_aot_artifacts", lambda name: ())
     generate = Mock()
     monkeypatch.setattr(gemm_base, "gen_gemm_sm100_module_cutlass_bf16", generate)
     factory = gemm_base.get_gemm_sm100_module_cutlass_bf16.__wrapped__()
@@ -82,8 +86,9 @@ def test_bf16_cutlass_reuses_builds_across_calls(monkeypatch):
     for dtype in [*dtypes, torch.bfloat16]:
         inputs[4] = torch.empty_like(inputs[4], dtype=dtype)
         assert runner(inputs) is inputs[4]
-    generate.assert_called_once_with()
-    generate.return_value.build_and_load.assert_called_once()
+    expected = dtypes if granularity == "fine" else [None]
+    assert generate.call_args_list == [call(out_dtype=dtype) for dtype in expected]
+    assert generate.return_value.build_and_load.call_count == len(expected)
     assert factory.cutlass_bf16_gemm_runner() is runner
     assert hash(runner) == runner_hash
 

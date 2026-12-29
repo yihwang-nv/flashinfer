@@ -383,16 +383,38 @@ def _use_fine_grained_jit(name: str) -> bool:
     return granularity == "fine" and not jit_env.get_aot_artifacts(name)
 
 
-def gen_gemm_sm100_module_cutlass_bf16() -> JitSpec:
-    gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / "gen_gemm_sm100_cutlass_bf16"
+def gen_gemm_sm100_module_cutlass_bf16(out_dtype: torch.dtype | None = None) -> JitSpec:
+    name = "bf16_gemm_cutlass"
+    output_types = {
+        torch.bfloat16: "__nv_bfloat16",
+        torch.float16: "half",
+        torch.float32: "float",
+    }
+    dtype_list = list(output_types.values())
+    schedules: tuple[int | None, ...] = (None,)
+    extra_flags = []
+    directory = "gen_gemm_sm100_cutlass_bf16"
+    if out_dtype is not None and _use_fine_grained_jit(name):
+        if out_dtype not in output_types:
+            raise ValueError(f"Unsupported BF16 GEMM output dtype: {out_dtype}")
+        dtype = output_types[out_dtype]
+        dtype_list = [dtype]
+        # Keep clusters with the same CUTLASS schedule in one translation unit.
+        # The 1-SM and 2-SM mainloops can then instantiate in parallel.
+        schedules = (1, 2)
+        suffix = str(out_dtype).removeprefix("torch.")
+        name += f"_{suffix}"
+        directory += f"_{suffix}"
+        extra_flags.append(f"-DFLASHINFER_BF16_GEMM_OUT_TYPE={dtype}")
+
+    gen_directory = jit_env.FLASHINFER_GEN_SRC_DIR / directory
     os.makedirs(gen_directory, exist_ok=True)
     source_paths = [
         jit_env.FLASHINFER_CSRC_DIR / "bf16_gemm_cutlass.cu",
     ]
 
     with open(jit_env.FLASHINFER_CSRC_DIR / "bf16_gemm_cutlass.jinja") as f:
-        kernel_inst_templ = jinja2.Template(f.read())
-        dtype_list = ["__nv_bfloat16", "half", "float"]
+        kernel_inst_templ = jinja2.Template(f.read(), trim_blocks=True)
         cta_m_n_k_list = [
             (64, 64, 128),
             (64, 128, 128),
@@ -400,32 +422,32 @@ def gen_gemm_sm100_module_cutlass_bf16() -> JitSpec:
             (128, 64, 128),
             (128, 128, 128),
         ]
-        for cta_m, cta_n, cta_k in cta_m_n_k_list:
-            for dtype in dtype_list:
-                dest_path = (
-                    gen_directory
-                    / f"bf16_gemm_cutlass_{dtype}_{cta_m}_{cta_n}_{cta_k}.cu"
-                )
-                source_paths.append(dest_path)
-                source = kernel_inst_templ.render(
-                    type=dtype,
-                    cta_m=cta_m,
-                    cta_n=cta_n,
-                    cta_k=cta_k,
-                )
-                write_if_different(dest_path, source)
+        for (cta_m, cta_n, cta_k), dtype, mma_sm in product(
+            cta_m_n_k_list, dtype_list, schedules
+        ):
+            schedule_suffix = f"_{mma_sm}sm" if mma_sm is not None else ""
+            dest_path = (
+                gen_directory
+                / f"bf16_gemm_cutlass_{dtype}_{cta_m}_{cta_n}_{cta_k}{schedule_suffix}.cu"
+            )
+            source_paths.append(dest_path)
+            source = kernel_inst_templ.render(
+                type=dtype, cta_m=cta_m, cta_n=cta_n, cta_k=cta_k, mma_sm=mma_sm
+            )
+            write_if_different(dest_path, source)
 
     nvcc_flags = current_compilation_context.get_nvcc_flags_list(
         supported_major_versions=[10, 11], map_sm107_to_100f=True
     )
 
     return gen_jit_spec(
-        "bf16_gemm_cutlass",
+        name,
         source_paths,
         extra_cuda_cflags=nvcc_flags
         + [
             "-DENABLE_BF16",
             "-DCUTLASS_ENABLE_GDC_FOR_SM100=1",
+            *extra_flags,
         ],
         extra_cflags=[
             "-DFAST_BUILD",
