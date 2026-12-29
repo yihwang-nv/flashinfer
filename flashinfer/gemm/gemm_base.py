@@ -386,7 +386,14 @@ def _match_sm_version(device: torch.device, sm_version: list[str]):
 
 @functools.cache
 def get_gemm_module():
-    module = gen_gemm_module().build_and_load()
+    # cuBLAS may only be an auto-dispatch candidate. Defer its shared
+    # segment GEMM module until a caller actually needs a native entry point.
+    @functools.cache
+    def _get_module():
+        return gen_gemm_module().build_and_load()
+
+    def bmm_fp8_get_algos(*args, **kwargs):
+        return _get_module().bmm_fp8_get_algos(*args, **kwargs)
 
     # Shared by every CublasFp8GemmRunner instance: candidate descriptors per
     # bucketed problem.
@@ -457,7 +464,7 @@ def get_gemm_module():
                     dtype=torch.uint8,
                     device="cpu",
                 )
-                count = module.bmm_fp8_get_algos(
+                count = bmm_fp8_get_algos(
                     a,
                     b,
                     out,
@@ -506,7 +513,7 @@ def get_gemm_module():
                 identity_buf = torch.empty(
                     _CUBLASLT_ALGO_IDENTITY_FIELDS, dtype=torch.int64, device="cpu"
                 )
-                status = module.bmm_fp8_get_algo_identity(
+                status = _get_module().bmm_fp8_get_algo_identity(
                     _cublaslt_algo_tensor(tactic),
                     identity_buf,
                     inputs[5].numel() * inputs[5].element_size(),
@@ -569,6 +576,7 @@ def get_gemm_module():
             ) -> torch.Tensor:
                 a, b, scale_a, scale_b, out, workspace_buffer = inputs[:6]
                 bias = self._bias(inputs)
+                module = _get_module()
                 if tactic == -1:
                     module.bmm_fp8(a, b, out, scale_a, scale_b, workspace_buffer, bias)
                     return out
@@ -603,7 +611,7 @@ def get_gemm_module():
         empty_x_data: torch.Tensor,
         weight_column_major: bool,
     ) -> None:
-        module.cutlass_segment_gemm(
+        _get_module().cutlass_segment_gemm(
             workspace_buffer,
             all_problems,
             x_data,
@@ -635,7 +643,7 @@ def get_gemm_module():
     # Register the module
     _gemm_module = SimpleNamespace(
         cublas_fp8_gemm_runner=functools.lru_cache(maxsize=64)(cublas_fp8_gemm_runner),
-        bmm_fp8_get_algos=module.bmm_fp8_get_algos,
+        bmm_fp8_get_algos=bmm_fp8_get_algos,
         cutlass_segment_gemm=cutlass_segment_gemm,
     )
 
@@ -3263,7 +3271,10 @@ def get_gemm_sm120_module_cutlass_fp8():
 
 @functools.cache
 def get_gemm_sm100_module_cutlass_fp8():
-    module = gen_gemm_sm100_module_cutlass_fp8().build_and_load()
+    # Auto dispatch constructs every candidate before choosing a runner.
+    @functools.cache
+    def _get_module():
+        return gen_gemm_sm100_module_cutlass_fp8().build_and_load()
 
     def cutlass_fp8_gemm_runner():
         class CutlassFp8GemmRunner(TunableRunner):
@@ -3272,7 +3283,7 @@ def get_gemm_sm100_module_cutlass_fp8():
                 inputs: List[torch.Tensor],
                 profile: OptimizationProfile,
             ) -> List[int]:
-                return list(range(module.fp8_gemm_tactic_num()))
+                return list(range(_get_module().fp8_gemm_tactic_num()))
 
             def forward(
                 self,
@@ -3282,7 +3293,7 @@ def get_gemm_sm100_module_cutlass_fp8():
                 **kwargs,
             ) -> torch.Tensor:
                 a, b, scale_a, scale_b, out, workspace_buffer = inputs
-                module.fp8_gemm(
+                _get_module().fp8_gemm(
                     a,
                     b.transpose(-2, -1),
                     scale_a,
@@ -3329,7 +3340,9 @@ _FP8_GEMM_SM100_TUNING_CONFIG = TuningConfig(
 
 @functools.cache
 def get_gemm_sm100_module_cutlass_bf16():
-    module = gen_gemm_sm100_module_cutlass_bf16().build_and_load()
+    @functools.cache
+    def _get_module():
+        return gen_gemm_sm100_module_cutlass_bf16().build_and_load()
 
     def cutlass_bf16_gemm_runner():
         class CutlassBf16GemmRunner(TunableRunner):
@@ -3341,6 +3354,7 @@ def get_gemm_sm100_module_cutlass_bf16():
                 a, b, _, _, out, _ = inputs
                 if not _cutlass_bf16_is_aligned(a.shape[-1], b.shape[-1], out.dtype):
                     return []
+                module = _get_module()
                 return list(range(module.bf16_gemm_tactic_num()))
 
             def forward(
@@ -3351,6 +3365,7 @@ def get_gemm_sm100_module_cutlass_bf16():
                 **kwargs,
             ) -> torch.Tensor:
                 a, b, _, _, out, workspace_buffer = inputs
+                module = _get_module()
                 module.bf16_gemm(
                     a,
                     b.transpose(-2, -1),
