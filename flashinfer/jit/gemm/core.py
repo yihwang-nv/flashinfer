@@ -598,15 +598,20 @@ def gen_gemm_sm100_module(
         dtype_in_list = [torch.float8_e4m3fn, torch.float8_e5m2]
         dtype_out_list = [torch.float16, torch.bfloat16]
         scale_major_k_list = ["true", "false"]
-        mma_sm_list = [1, 2]
+        # The dense small-batch kernel is independent of the regular MMA
+        # schedule. Give it its own source in fine mode, otherwise co-locate
+        # it with the 1SM instantiations to keep the AOT source count stable.
+        split_low_latency = op == "gemm_fp8_nt_groupwise"
+        mma_sm_list = [1, 2, None] if split_low_latency else [1, 2]
         for dtype_in, dtype_out, scale_major_k, mma_sm in product(
             dtype_in_list, dtype_out_list, scale_major_k_list, mma_sm_list
         ):
             name_dtype_in = filename_safe_dtype_map[dtype_in]
             name_dtype_out = filename_safe_dtype_map[dtype_out]
+            variant = f"mma{mma_sm}" if mma_sm is not None else "low_latency"
             dest_path = (
                 gen_directory
-                / f"{prefix}_{name_dtype_in}_{name_dtype_out}_major{scale_major_k}_mma{mma_sm}_sm100.cu"
+                / f"{prefix}_{name_dtype_in}_{name_dtype_out}_major{scale_major_k}_{variant}_sm100.cu"
             )
             source_paths.append(dest_path)
             source = kernel_inst_templ.render(
@@ -614,6 +619,7 @@ def gen_gemm_sm100_module(
                 dtype_out=dtype_cutlass_map[dtype_out],
                 scale_major_k=scale_major_k,
                 mma_sm=mma_sm,
+                low_latency=mma_sm is None or (mma_sm == 1 and not split_low_latency),
             )
             write_if_different(dest_path, source)
     if op is None or op == mxfp4_op:
