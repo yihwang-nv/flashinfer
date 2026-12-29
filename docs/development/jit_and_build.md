@@ -68,6 +68,12 @@ Ninja dependency/timestamp checks, not source-content hashes. Replacing a source
 with an older timestamp can therefore reuse a stale object. CuTe-DSL uses source
 hashes as described below.
 
+The SM100 CUTLASS BF16 and FP8 runners and the cuBLAS FP8 runner defer
+loading their native modules until tactic enumeration or execution needs
+them. An untuned auto dispatch can skip unused candidates. Autotuning can
+still build every backend it profiles. Warm up the desired backend before
+capturing a CUDA graph.
+
 ### CuTe-DSL artifacts and invalidation
 
 With caching enabled and hashable sources, `build_and_load_cute_dsl_kernel()`
